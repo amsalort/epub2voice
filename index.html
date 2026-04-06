@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lector de PDF y EPUB</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #0f0f0f;
+      --surface: #1a1a1a;
+      --surface2: #222;
+      --border: rgba(255,255,255,0.08);
+      --border-hover: rgba(255,255,255,0.16);
+      --accent: #4ade80;
+      --accent-dim: rgba(74,222,128,0.12);
+      --accent-border: rgba(74,222,128,0.28);
+      --text: #f0ede8;
+      --text-muted: #8a8680;
+      --text-faint: #4a4845;
+      --font-display: 'DM Serif Display', serif;
+      --font-body: 'DM Sans', sans-serif;
+      --radius: 12px;
+      --radius-sm: 7px;
+    }
+    html { background: var(--bg); color: var(--text); font-family: var(--font-body); font-size: 15px; line-height: 1.6; }
+    body { min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 48px 20px 80px; }
+    body::before {
+      content: '';
+      position: fixed; inset: 0;
+      background-image: linear-gradient(rgba(255,255,255,0.025) 1px,transparent 1px), linear-gradient(90deg,rgba(255,255,255,0.025) 1px,transparent 1px);
+      background-size: 40px 40px;
+      pointer-events: none; z-index: 0;
+    }
+    .container { width: 100%; max-width: 800px; position: relative; z-index: 1; }
+
+    header { margin-bottom: 44px; }
+    .logo { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+    .logo-icon { width: 36px; height: 36px; background: var(--accent); border-radius: 8px; display: flex; align-items: center; justify-content: center; }
+    .logo-icon svg { width: 18px; height: 18px; fill: #0f0f0f; }
+    h1 { font-family: var(--font-display); font-size: 28px; font-weight: 400; letter-spacing: -0.01em; }
+    .subtitle { font-size: 13px; color: var(--text-muted); margin-left: 48px; }
+
+    .drop-zone {
+      border: 1.5px dashed var(--border-hover); border-radius: var(--radius);
+      padding: 52px 32px; text-align: center; cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      background: var(--surface); position: relative; overflow: hidden;
+    }
+    .drop-zone::after { content: ''; position: absolute; inset: 0; background: radial-gradient(circle at 50% 0%, rgba(74,222,128,0.06) 0%, transparent 65%); pointer-events: none; }
+    .drop-zone:hover, .drop-zone.dragover { border-color: var(--accent); background: var(--surface2); }
+    .drop-icon { width: 56px; height: 56px; margin: 0 auto 20px; border-radius: 14px; border: 1px solid var(--border-hover); display: flex; align-items: center; justify-content: center; background: var(--surface2); }
+    .drop-icon svg { width: 26px; height: 26px; stroke: var(--accent); fill: none; stroke-width: 1.5; }
+    .drop-title { font-size: 17px; font-weight: 500; margin-bottom: 6px; }
+    .drop-sub { font-size: 13px; color: var(--text-muted); }
+    .format-badges { display: flex; justify-content: center; gap: 8px; margin-top: 16px; }
+    .fmt { display: inline-block; font-size: 11px; font-weight: 500; letter-spacing: 0.06em; padding: 4px 12px; border-radius: 20px; }
+    .fmt-pdf { background: var(--accent-dim); border: 1px solid var(--accent-border); color: var(--accent); }
+    .fmt-epub { background: rgba(147,112,219,0.12); border: 1px solid rgba(147,112,219,0.3); color: #a78bfa; }
+    input[type=file] { display: none; }
+
+    #readerSection { display: none; animation: fadeUp 0.4s ease both; }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+
+    .file-bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); margin-bottom: 14px; font-size: 13px; }
+    .file-bar .file-name { font-weight: 500; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .badge { font-size: 11px; font-weight: 500; padding: 3px 9px; border-radius: 20px; flex-shrink: 0; }
+    .badge-pdf { background: var(--accent-dim); color: var(--accent); border: 1px solid var(--accent-border); }
+    .badge-epub { background: rgba(147,112,219,0.12); border: 1px solid rgba(147,112,219,0.3); color: #a78bfa; }
+    .badge-neutral { background: transparent; border: 1px solid var(--border); color: var(--text-muted); }
+    .btn-change { background: none; border: 1px solid var(--border-hover); color: var(--text-muted); font-size: 12px; padding: 4px 10px; border-radius: var(--radius-sm); cursor: pointer; font-family: var(--font-body); transition: all 0.15s; flex-shrink: 0; }
+    .btn-change:hover { border-color: var(--text-muted); color: var(--text); }
+
+    .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px 22px; margin-bottom: 14px; }
+    .panel-label { font-size: 10px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-faint); margin-bottom: 14px; }
+
+    .read-mode-row { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+    .toggle-pill { display: flex; background: var(--surface2); border: 1px solid var(--border); border-radius: 30px; padding: 3px; gap: 2px; }
+    .toggle-pill button { background: none; border: none; color: var(--text-muted); font-family: var(--font-body); font-size: 12px; padding: 5px 14px; border-radius: 20px; cursor: pointer; transition: all 0.15s; white-space: nowrap; }
+    .toggle-pill button.active { background: var(--accent); color: #0f0f0f; font-weight: 500; }
+
+    .text-box { width: 100%; min-height: 180px; max-height: 320px; background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text); font-family: var(--font-body); font-size: 14px; line-height: 1.75; padding: 14px 16px; resize: vertical; overflow-y: auto; transition: border-color 0.15s; }
+    .text-box:focus { outline: none; border-color: var(--border-hover); }
+    .text-box.full-mode { max-height: 440px; }
+
+    .page-nav { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+    .page-info { font-size: 12px; color: var(--text-muted); }
+    .btn-page { background: none; border: 1px solid var(--border); color: var(--text-muted); font-size: 12px; padding: 5px 12px; border-radius: var(--radius-sm); cursor: pointer; font-family: var(--font-body); transition: all 0.15s; }
+    .btn-page:hover:not(:disabled) { border-color: var(--border-hover); color: var(--text); }
+    .btn-page:disabled { opacity: 0.3; cursor: default; }
+
+    .controls-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .ctrl-group { display: flex; flex-direction: column; gap: 8px; }
+    .ctrl-group.full { grid-column: span 2; }
+    .ctrl-label { font-size: 12px; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center; }
+    .ctrl-label .val { font-weight: 500; color: var(--text); font-size: 13px; }
+
+    select { width: 100%; background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text); font-family: var(--font-body); font-size: 13px; padding: 9px 12px; cursor: pointer; appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%238a8680' d='M6 8L1 3h10z'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; transition: border-color 0.15s; }
+    select:focus { outline: none; border-color: var(--border-hover); }
+
+    input[type=range] { width: 100%; height: 4px; border-radius: 2px; background: var(--surface2); border: 1px solid var(--border); appearance: none; cursor: pointer; }
+    input[type=range]::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--accent); cursor: pointer; transition: transform 0.1s; }
+    input[type=range]::-webkit-slider-thumb:hover { transform: scale(1.2); }
+    input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: var(--accent); border: none; cursor: pointer; }
+
+    .voices-tip { font-size: 12px; color: var(--text-muted); margin-top: 8px; padding: 10px 14px; background: var(--surface2); border-radius: var(--radius-sm); border-left: 2px solid var(--accent); line-height: 1.65; display: none; }
+    .voices-tip strong { color: var(--text); }
+    .voice-meta { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+    .voice-count-badge { font-size: 11px; color: var(--accent); font-weight: 500; }
+
+    .playback-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .btn-play { display: flex; align-items: center; gap: 8px; background: var(--accent); color: #0f0f0f; border: none; border-radius: var(--radius-sm); padding: 11px 22px; font-family: var(--font-body); font-size: 14px; font-weight: 500; cursor: pointer; transition: opacity 0.15s, transform 0.1s; }
+    .btn-play:hover:not(:disabled) { opacity: 0.88; transform: translateY(-1px); }
+    .btn-play:active:not(:disabled) { transform: none; }
+    .btn-play:disabled { opacity: 0.3; cursor: default; }
+    .btn-ctrl { display: flex; align-items: center; gap: 6px; background: none; color: var(--text-muted); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 11px 18px; font-family: var(--font-body); font-size: 14px; cursor: pointer; transition: all 0.15s; }
+    .btn-ctrl:hover:not(:disabled) { border-color: var(--border-hover); color: var(--text); }
+    .btn-ctrl:disabled { opacity: 0.3; cursor: default; }
+
+    .progress-wrap { margin-top: 16px; display: none; }
+    .progress-track { height: 3px; background: var(--surface2); border-radius: 2px; overflow: hidden; margin-bottom: 8px; }
+    .progress-fill { height: 100%; background: var(--accent); border-radius: 2px; width: 0%; transition: width 0.5s linear; }
+
+    .status-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); margin-top: 14px; }
+    .pulse-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-faint); flex-shrink: 0; }
+    .pulse-dot.active { background: var(--accent); animation: blink 1.2s ease-in-out infinite; }
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.2} }
+
+    #loadingOverlay { position: fixed; inset: 0; background: rgba(15,15,15,0.88); display: none; align-items: center; justify-content: center; z-index: 100; flex-direction: column; gap: 16px; }
+    .spinner { width: 32px; height: 32px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #loadingMsg { font-size: 14px; color: var(--text-muted); }
+
+    @media (max-width: 560px) {
+      .controls-grid { grid-template-columns: 1fr; }
+      .ctrl-group.full { grid-column: span 1; }
+      body { padding: 28px 16px 60px; }
+      h1 { font-size: 22px; }
+    }
+  </style>
+</head>
+<body>
+
+<div id="loadingOverlay">
+  <div class="spinner"></div>
+  <p id="loadingMsg">Procesando…</p>
+</div>
+
+<div class="container">
+
+  <header>
+    <div class="logo">
+      <div class="logo-icon">
+        <svg viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>
+      </div>
+      <h1>Lector de PDF y EPUB</h1>
+    </div>
+    <p class="subtitle">Carga un documento y escúchalo con voz sintética</p>
+  </header>
+
+  <div class="drop-zone" id="dropZone">
+    <div class="drop-icon">
+      <svg viewBox="0 0 24 24">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+        <polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+      </svg>
+    </div>
+    <p class="drop-title">Arrastra tu documento aquí</p>
+    <p class="drop-sub">o haz clic para seleccionar desde tu dispositivo</p>
+    <div class="format-badges">
+      <span class="fmt fmt-pdf">PDF</span>
+      <span class="fmt fmt-epub">EPUB</span>
+    </div>
+    <input type="file" accept=".pdf,.epub" id="fileInput">
+  </div>
+
+  <div id="readerSection">
+
+    <div class="file-bar">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+      <span class="file-name" id="fileName">archivo</span>
+      <span class="badge" id="fileTypeBadge">PDF</span>
+      <span class="badge badge-neutral" id="pageCountBadge">—</span>
+      <button class="btn-change" id="changeFileBtn">Cambiar</button>
+    </div>
+
+    <!-- Text -->
+    <div class="panel">
+      <div class="panel-label">Contenido del documento</div>
+      <div class="read-mode-row">
+        <span style="font-size:12px;color:var(--text-muted)">Modo de lectura:</span>
+        <div class="toggle-pill">
+          <button id="modePage" class="active">Por secciones</button>
+          <button id="modeFull">Todo el documento</button>
+        </div>
+      </div>
+      <textarea class="text-box" id="extractedText" placeholder="El texto del documento aparecerá aquí…" spellcheck="false"></textarea>
+      <div class="page-nav" id="pageNav">
+        <button class="btn-page" id="prevPage">← Anterior</button>
+        <span class="page-info" id="pageLabel">Sección 1 de 1</span>
+        <button class="btn-page" id="nextPage">Siguiente →</button>
+      </div>
+    </div>
+
+    <!-- Voice -->
+    <div class="panel">
+      <div class="panel-label">Configuración de voz</div>
+      <div class="controls-grid">
+
+        <div class="ctrl-group full">
+          <div class="ctrl-label">Filtrar voces por idioma</div>
+          <select id="langFilter">
+            <option value="">Todos los idiomas</option>
+            <option value="es" selected>Español — todas las variantes</option>
+            <option value="es-ES">Español — España</option>
+            <option value="es-MX">Español — México</option>
+            <option value="es-US">Español — EE.UU.</option>
+            <option value="es-AR">Español — Argentina</option>
+            <option value="es-CO">Español — Colombia</option>
+            <option value="es-CL">Español — Chile</option>
+            <option value="en">English</option>
+            <option value="fr">Français</option>
+            <option value="de">Deutsch</option>
+            <option value="it">Italiano</option>
+            <option value="pt">Português</option>
+          </select>
+        </div>
+
+        <div class="ctrl-group full">
+          <div class="voice-meta">
+            <div class="ctrl-label" style="margin-bottom:0">Voz <span style="font-size:10px;color:var(--text-faint);margin-left:6px">☁ = online</span></div>
+            <span class="voice-count-badge" id="voiceCount"></span>
+          </div>
+          <select id="voiceSelect"><option>Cargando voces…</option></select>
+          <div class="voices-tip" id="voicesTip"></div>
+        </div>
+
+        <div class="ctrl-group">
+          <div class="ctrl-label">Velocidad <span class="val" id="rateVal">1.0×</span></div>
+          <input type="range" id="rateRange" min="0.5" max="2.5" step="0.1" value="1.0">
+        </div>
+        <div class="ctrl-group">
+          <div class="ctrl-label">Entonación <span class="val" id="pitchVal">1.0</span></div>
+          <input type="range" id="pitchRange" min="0" max="2" step="0.1" value="1.0">
+        </div>
+        <div class="ctrl-group">
+          <div class="ctrl-label">Volumen <span class="val" id="volVal">100%</span></div>
+          <input type="range" id="volRange" min="0" max="1" step="0.05" value="1">
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Playback -->
+    <div class="panel">
+      <div class="panel-label">Reproducción</div>
+      <div class="playback-row">
+        <button class="btn-play" id="playBtn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          <span id="playBtnLabel">Leer sección actual</span>
+        </button>
+        <button class="btn-ctrl" id="pauseBtn" disabled>
+          <svg id="pauseIcon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+          <span id="pauseLabel">Pausar</span>
+        </button>
+        <button class="btn-ctrl" id="stopBtn" disabled>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
+          Detener
+        </button>
+      </div>
+      <div class="progress-wrap" id="progressWrap">
+        <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+      </div>
+      <div class="status-row">
+        <div class="pulse-dot" id="statusDot"></div>
+        <span id="statusText">Listo para leer</span>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+const $ = id => document.getElementById(id);
+const dropZone       = $('dropZone');
+const fileInput      = $('fileInput');
+const readerSection  = $('readerSection');
+const extractedText  = $('extractedText');
+const fileNameEl     = $('fileName');
+const fileTypeBadge  = $('fileTypeBadge');
+const pageCountBadge = $('pageCountBadge');
+const voiceSelect    = $('voiceSelect');
+const voiceCount     = $('voiceCount');
+const voicesTip      = $('voicesTip');
+const langFilter     = $('langFilter');
+const rateRange      = $('rateRange');
+const pitchRange     = $('pitchRange');
+const volRange       = $('volRange');
+const rateVal        = $('rateVal');
+const pitchVal       = $('pitchVal');
+const volVal         = $('volVal');
+const playBtn        = $('playBtn');
+const playBtnLabel   = $('playBtnLabel');
+const pauseBtn       = $('pauseBtn');
+const pauseLabel     = $('pauseLabel');
+const pauseIcon      = $('pauseIcon');
+const stopBtn        = $('stopBtn');
+const progressWrap   = $('progressWrap');
+const progressFill   = $('progressFill');
+const statusDot      = $('statusDot');
+const statusText     = $('statusText');
+const pageNav        = $('pageNav');
+const prevPage       = $('prevPage');
+const nextPage       = $('nextPage');
+const pageLabel      = $('pageLabel');
+const changeFileBtn  = $('changeFileBtn');
+const modePage       = $('modePage');
+const modeFull       = $('modeFull');
+const loadingOverlay = $('loadingOverlay');
+const loadingMsg     = $('loadingMsg');
+
+let pdfPages = [], currentPage = 0, fullText = '';
+let voices = [], isPaused = false, readMode = 'page';
+
+// ── File drop / select ──────────────────────────────────────
+dropZone.addEventListener('click', () => fileInput.click());
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+dropZone.addEventListener('drop', e => { e.preventDefault(); dropZone.classList.remove('dragover'); handleFile(e.dataTransfer.files[0]); });
+fileInput.addEventListener('change', () => handleFile(fileInput.files[0]));
+changeFileBtn.addEventListener('click', () => {
+  speechSynthesis.cancel();
+  readerSection.style.display = 'none';
+  dropZone.style.display = 'block';
+  fileInput.value = '';
+});
+
+async function handleFile(file) {
+  if (!file) return;
+  const ext = file.name.split('.').pop().toLowerCase();
+  if (ext === 'pdf') await loadPDF(file);
+  else if (ext === 'epub') await loadEPUB(file);
+  else alert('Formato no compatible. Usa un archivo PDF o EPUB.');
+}
+
+// ── PDF ─────────────────────────────────────────────────────
+async function loadPDF(file) {
+  showLoading('Abriendo PDF…');
+  try {
+    const buf = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+    pdfPages = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      loadingMsg.textContent = `Extrayendo página ${i} de ${pdf.numPages}…`;
+      const page    = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      pdfPages.push(content.items.map(s => s.str).join(' ').replace(/\s+/g, ' ').trim());
+    }
+    fullText = pdfPages.join('\n\n');
+    setupReader(file.name, 'PDF', false, pdf.numPages + ' págs.');
+  } catch(e) { alert('No se pudo leer el PDF. ¿Está protegido con contraseña?'); }
+  hideLoading();
+}
+
+// ── EPUB ────────────────────────────────────────────────────
+async function loadEPUB(file) {
+  showLoading('Abriendo EPUB…');
+  try {
+    const buf = await file.arrayBuffer();
+    const zip = await JSZip.loadAsync(buf);
+
+    const containerXml = await zip.file('META-INF/container.xml').async('text');
+    const containerDoc = new DOMParser().parseFromString(containerXml, 'application/xml');
+    const opfPath = containerDoc.querySelector('rootfile').getAttribute('full-path');
+    const opfDir  = opfPath.includes('/') ? opfPath.substring(0, opfPath.lastIndexOf('/') + 1) : '';
+
+    const opfXml = await zip.file(opfPath).async('text');
+    const opfDoc = new DOMParser().parseFromString(opfXml, 'application/xml');
+
+    const manifest = {};
+    opfDoc.querySelectorAll('manifest item').forEach(item => {
+      manifest[item.getAttribute('id')] = item.getAttribute('href');
+    });
+
+    const spineItems  = Array.from(opfDoc.querySelectorAll('spine itemref'));
+    const chapterHrefs = spineItems.map(i => manifest[i.getAttribute('idref')]).filter(Boolean);
+
+    pdfPages = [];
+    for (let idx = 0; idx < chapterHrefs.length; idx++) {
+      loadingMsg.textContent = `Extrayendo capítulo ${idx + 1} de ${chapterHrefs.length}…`;
+      const href    = chapterHrefs[idx].split('#')[0];
+      const fullHref = opfDir + href;
+      const f = zip.file(fullHref) || zip.file(decodeURIComponent(fullHref));
+      if (!f) continue;
+      const html = await f.async('text');
+      const doc  = new DOMParser().parseFromString(html, 'text/html');
+      doc.querySelectorAll('script,style,nav').forEach(el => el.remove());
+      const text = (doc.body ? doc.body.textContent : '').replace(/\s+/g, ' ').trim();
+      if (text.length > 30) pdfPages.push(text);
+    }
+    if (!pdfPages.length) throw new Error('Sin texto');
+    fullText = pdfPages.join('\n\n');
+    setupReader(file.name, 'EPUB', true, pdfPages.length + ' caps.');
+  } catch(e) {
+    console.error(e);
+    alert('No se pudo leer el EPUB. Puede estar protegido con DRM.');
+  }
+  hideLoading();
+}
+
+function setupReader(name, type, isEpub, countLabel) {
+  fileNameEl.textContent = name;
+  fileTypeBadge.textContent = type;
+  fileTypeBadge.className = 'badge ' + (isEpub ? 'badge-epub' : 'badge-pdf');
+  pageCountBadge.textContent = countLabel;
+  currentPage = 0;
+  setReadMode('page');
+  updatePageView();
+  dropZone.style.display = 'none';
+  readerSection.style.display = 'block';
+  pageNav.style.display = pdfPages.length > 1 ? 'flex' : 'none';
+  setStatus('Documento cargado. Listo para leer.', false);
+}
+
+function updatePageView() {
+  if (readMode === 'full') {
+    extractedText.value = fullText;
+    extractedText.className = 'text-box full-mode';
+  } else {
+    extractedText.value = pdfPages[currentPage] || '(Sin texto seleccionable en esta sección)';
+    extractedText.className = 'text-box';
+  }
+  pageLabel.textContent = `Sección ${currentPage + 1} de ${pdfPages.length}`;
+  prevPage.disabled = currentPage === 0;
+  nextPage.disabled = currentPage === pdfPages.length - 1;
+}
+
+prevPage.addEventListener('click', () => { if (currentPage > 0) { currentPage--; updatePageView(); } });
+nextPage.addEventListener('click', () => { if (currentPage < pdfPages.length - 1) { currentPage++; updatePageView(); } });
+
+modePage.addEventListener('click', () => setReadMode('page'));
+modeFull.addEventListener('click', () => setReadMode('full'));
+
+function setReadMode(mode) {
+  readMode = mode;
+  modePage.classList.toggle('active', mode === 'page');
+  modeFull.classList.toggle('active', mode === 'full');
+  pageNav.style.display = (mode === 'page' && pdfPages.length > 1) ? 'flex' : 'none';
+  playBtnLabel.textContent = mode === 'full' ? 'Leer todo el documento' : 'Leer sección actual';
+  updatePageView();
+}
+
+// ── Voices ──────────────────────────────────────────────────
+function populateVoices() {
+  voices = speechSynthesis.getVoices();
+  if (!voices.length) return;
+
+  const filterVal = langFilter.value.toLowerCase();
+  let pool = filterVal ? voices.filter(v => v.lang.toLowerCase().startsWith(filterVal)) : voices;
+  if (!pool.length) pool = voices;
+
+  // Sort: local first, then by name
+  pool = [...pool].sort((a, b) => {
+    if (a.localService !== b.localService) return a.localService ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+
+  voiceSelect.innerHTML = '';
+  pool.forEach(v => {
+    const opt = document.createElement('option');
+    opt.value = voices.indexOf(v);
+    opt.textContent = `${v.name}  (${v.lang})${v.localService ? '' : ' ☁'}`;
+    voiceSelect.appendChild(opt);
+  });
+
+  voiceCount.textContent = `${pool.length} voz${pool.length !== 1 ? 'ces' : ''} encontrada${pool.length !== 1 ? 's' : ''}`;
+
+  // Tip for few Spanish voices
+  const esAll = voices.filter(v => v.lang.toLowerCase().startsWith('es'));
+  if (filterVal.startsWith('es') && esAll.length < 3) {
+    const isWin = navigator.userAgent.toLowerCase().includes('windows');
+    const isMac = navigator.userAgent.toLowerCase().includes('mac');
+    if (isWin) {
+      voicesTip.innerHTML = `<strong>¿Pocas voces en español?</strong> En Windows ve a <em>Configuración → Hora e idioma → Voz → Añadir voces</em> y descarga voces como <em>Microsoft Elvira, Microsoft Pablo, Microsoft Helena</em> o variantes de México, Argentina y Colombia.`;
+    } else if (isMac) {
+      voicesTip.innerHTML = `<strong>¿Pocas voces en español?</strong> En Mac ve a <em>Ajustes del Sistema → Accesibilidad → Voz en voz alta → Voz del sistema</em> y descarga voces como <em>Mónica, Jorge, Paulina</em> o <em>Diego</em>.`;
+    } else {
+      voicesTip.innerHTML = `<strong>¿Pocas voces en español?</strong> El número de voces depende de tu sistema operativo. Busca en la configuración de accesibilidad o idioma la opción para descargar voces adicionales.`;
+    }
+    voicesTip.style.display = 'block';
+  } else {
+    voicesTip.style.display = 'none';
+  }
+}
+
+speechSynthesis.onvoiceschanged = populateVoices;
+langFilter.addEventListener('change', populateVoices);
+setTimeout(populateVoices, 250);
+
+// ── Sliders ─────────────────────────────────────────────────
+rateRange.addEventListener('input',  () => rateVal.textContent  = parseFloat(rateRange.value).toFixed(1) + '×');
+pitchRange.addEventListener('input', () => pitchVal.textContent = parseFloat(pitchRange.value).toFixed(1));
+volRange.addEventListener('input',   () => volVal.textContent   = Math.round(parseFloat(volRange.value) * 100) + '%');
+
+// ── TTS with chunking ────────────────────────────────────────
+function speak(text) {
+  speechSynthesis.cancel();
+  if (!text.trim()) { setStatus('No hay texto para leer.', false); return; }
+
+  // Chunk by sentence boundaries to avoid browser limits (~32k chars)
+  const CHUNK_SIZE = 2500;
+  const chunks = [];
+  let remaining = text;
+  while (remaining.length > CHUNK_SIZE) {
+    let cut = remaining.lastIndexOf('. ', CHUNK_SIZE);
+    if (cut < 500) cut = remaining.lastIndexOf(' ', CHUNK_SIZE);
+    if (cut < 500) cut = CHUNK_SIZE;
+    chunks.push(remaining.slice(0, cut + 1).trim());
+    remaining = remaining.slice(cut + 1).trim();
+  }
+  if (remaining.length) chunks.push(remaining);
+
+  let chunkIdx = 0;
+  let spokenChars = 0;
+  const total = text.length;
+
+  function speakChunk() {
+    if (chunkIdx >= chunks.length) { onFinish(); return; }
+    const utt = new SpeechSynthesisUtterance(chunks[chunkIdx]);
+    const vIdx = parseInt(voiceSelect.value);
+    if (!isNaN(vIdx) && voices[vIdx]) utt.voice = voices[vIdx];
+    utt.rate   = parseFloat(rateRange.value);
+    utt.pitch  = parseFloat(pitchRange.value);
+    utt.volume = parseFloat(volRange.value);
+    if (chunkIdx === 0) {
+      utt.onstart = () => {
+        setActive(true);
+        progressWrap.style.display = 'block';
+        progressFill.style.width   = '0%';
+        isPaused = false;
+      };
+    }
+    utt.onboundary = e => {
+      if (e.name === 'word') {
+        const done = spokenChars + e.charIndex;
+        progressFill.style.width = Math.min(99, Math.round((done / total) * 100)) + '%';
+      }
+    };
+    utt.onend = () => { spokenChars += chunks[chunkIdx].length; chunkIdx++; speakChunk(); };
+    utt.onerror = e => { if (e.error !== 'interrupted') { setActive(false); setStatus('Error de síntesis de voz.', false); } };
+    speechSynthesis.speak(utt);
+  }
+
+  function onFinish() {
+    progressFill.style.width = '100%';
+    setTimeout(() => { progressFill.style.width = '0%'; progressWrap.style.display = 'none'; }, 900);
+    setActive(false);
+    setStatus('Lectura completada ✓', false);
+  }
+
+  speakChunk();
+}
+
+playBtn.addEventListener('click', () => {
+  const text = readMode === 'full' ? fullText : (pdfPages[currentPage] || '');
+  speak(text);
+});
+
+pauseBtn.addEventListener('click', () => {
+  if (!isPaused) {
+    speechSynthesis.pause();
+    isPaused = true;
+    pauseLabel.textContent = 'Reanudar';
+    pauseIcon.innerHTML = '<polygon points="5 3 19 12 5 21 5 3"/>';
+    setStatus('En pausa', false);
+  } else {
+    speechSynthesis.resume();
+    isPaused = false;
+    pauseLabel.textContent = 'Pausar';
+    pauseIcon.innerHTML = '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>';
+    setStatus('Leyendo…', true);
+  }
+});
+
+stopBtn.addEventListener('click', () => {
+  speechSynthesis.cancel();
+  setActive(false);
+  progressFill.style.width = '0%';
+  progressWrap.style.display = 'none';
+  setStatus('Detenido.', false);
+  isPaused = false;
+});
+
+function setActive(active) {
+  playBtn.disabled  = active;
+  pauseBtn.disabled = !active;
+  stopBtn.disabled  = !active;
+  if (!active) {
+    isPaused = false;
+    pauseLabel.textContent = 'Pausar';
+    pauseIcon.innerHTML = '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>';
+  }
+  setStatus(active ? 'Leyendo…' : 'Listo', active);
+}
+
+function setStatus(msg, active) {
+  statusText.textContent = msg;
+  statusDot.className = 'pulse-dot' + (active ? ' active' : '');
+}
+
+function showLoading(msg) { loadingMsg.textContent = msg; loadingOverlay.style.display = 'flex'; }
+function hideLoading()    { loadingOverlay.style.display = 'none'; }
+</script>
+</body>
+</html>
